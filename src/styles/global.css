@@ -4535,6 +4535,27 @@ h1.programmatic-focus-target[tabindex='-1']:focus {
   }
 }
 
+@media (max-width: 960px) {
+  .duplicate-preview-banner {
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
+
+  .duplicate-preview-banner-copy {
+    min-width: min(360px, calc(100% - 30px));
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .duplicate-preview-banner-actions {
+    width: 100%;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    padding-left: 27px;
+  }
+}
+
 @media (max-width: 760px) {
   .app-shell {
     grid-template:
@@ -4593,25 +4614,6 @@ h1.programmatic-focus-target[tabindex='-1']:focus {
   .merge-dialog {
     right: auto;
     width: min(360px, calc(100vw - 32px));
-  }
-
-  .duplicate-preview-banner {
-    align-items: flex-start;
-    flex-wrap: wrap;
-  }
-
-  .duplicate-preview-banner-copy {
-    min-width: min(360px, calc(100% - 30px));
-    align-items: flex-start;
-    flex-direction: column;
-    gap: 2px;
-  }
-
-  .duplicate-preview-banner-actions {
-    width: 100%;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    padding-left: 27px;
   }
 
   .about-layout {

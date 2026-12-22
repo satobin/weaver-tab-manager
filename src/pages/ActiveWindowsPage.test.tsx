@@ -461,7 +461,7 @@ describe('ActiveWindowsPage', () => {
 
     const duplicateBanner = await screen.findByRole('status', { name: 'Duplicate tabs view' });
     expect(duplicateBanner).toHaveTextContent(
-      'Tabs labeled Keep stay open. Weaver protects pinned tabs and tabs linked to agents with ongoing or unclear activity. Cleanup closes only tabs labeled Close.',
+      'Tabs labeled Keep stay open. Cleanup closes only tabs labeled Close.',
     );
     const bannerButtons = within(duplicateBanner).getAllByRole('button');
     expect(bannerButtons[0]).toHaveAccessibleName('Close duplicate tabs: 1 tab');
@@ -489,6 +489,132 @@ describe('ActiveWindowsPage', () => {
       'Active tabs cannot be suspended. Select another tab in this window first. Close',
     );
     expect(window.location.hash).toBe(APP_ROUTES.windows);
+  });
+
+  it('identifies the surviving tab when one click hides rows in two windows', async () => {
+    const user = userEvent.setup();
+    const service = createService();
+    const report = 'https://example.test/report';
+    const inbox = 'https://example.test/inbox';
+    let windows = [
+      createManagedWindow({
+        id: 11,
+        tabs: [
+          createManagedTab({ id: 111, windowId: 11, title: 'Other', url: inbox }),
+          createManagedTab({
+            id: 112,
+            windowId: 11,
+            title: 'Active',
+            url: report,
+            active: true,
+            index: 1,
+          }),
+        ],
+      }),
+      createManagedWindow({
+        id: 22,
+        focused: false,
+        isCurrent: false,
+        tabs: [
+          createManagedTab({ id: 220, windowId: 22, title: 'Unrelated', active: true }),
+          createManagedTab({ id: 221, windowId: 22, title: 'Delete', url: report, index: 1 }),
+        ],
+      }),
+      createManagedWindow({
+        id: 33,
+        focused: false,
+        isCurrent: false,
+        tabs: [
+          createManagedTab({
+            id: 331,
+            windowId: 33,
+            title: 'Active inbox',
+            url: inbox,
+            pinned: true,
+          }),
+          createManagedTab({
+            id: 332,
+            windowId: 33,
+            title: 'Notes',
+            url: 'https://example.test/notes',
+            index: 1,
+            active: true,
+          }),
+        ],
+      }),
+    ];
+    vi.mocked(service.loadSnapshot).mockImplementation(() =>
+      Promise.resolve(createActiveWindowsSnapshot({ windows })),
+    );
+    vi.mocked(service.closeTabs).mockImplementation((ids) => {
+      windows = windows.map((win) => ({
+        ...win,
+        tabs: win.tabs.filter((tab) => !ids.includes(tab.id)),
+      }));
+      return Promise.resolve({ closedTabIds: [...ids], failures: [] });
+    });
+    render(<ActiveWindowsPage service={service} />);
+    await user.click(await screen.findByRole('button', { name: 'Show duplicate tabs only' }));
+    const preview = screen.getByRole('status', { name: 'Duplicate tabs view' });
+    const targetWindow = screen.getByRole('article', { name: 'Window 2' });
+    await user.click(within(targetWindow).getByRole('button', { name: /^Close Delete,/ }));
+    await waitFor(() =>
+      expect(preview).toHaveTextContent(
+        'The other tab is still open in Window 1. This view only shows duplicates.',
+      ),
+    );
+    expect(screen.queryByText('Delete')).not.toBeInTheDocument();
+    expect(screen.queryByText('Active')).not.toBeInTheDocument();
+    expect(screen.getByText('Active inbox').closest('li')).toHaveClass('is-duplicate-preview-keep');
+    expect(service.closeTabs).toHaveBeenCalledExactlyOnceWith([221]);
+    expect(service.closeDuplicateTabs).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('button', { name: 'Exit duplicate tabs view' }));
+    expect(screen.getByText('Active')).toBeInTheDocument();
+    expect(screen.getByText('Active inbox')).toBeInTheDocument();
+    expect(screen.getByText('Unrelated')).toBeInTheDocument();
+    expect(screen.queryByText('Delete')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Show duplicate tabs only' }));
+    expect(screen.queryByText(/The other tab is still open/)).not.toBeInTheDocument();
+  });
+
+  it('keeps the usual preview guidance when the other tab cannot be verified', async () => {
+    const user = userEvent.setup();
+    const service = createDuplicateSelectionService();
+    render(<ActiveWindowsPage service={service} />);
+    await user.click(await screen.findByRole('button', { name: 'Show duplicate tabs only' }));
+    vi.mocked(service.closeTabs).mockResolvedValue({ closedTabIds: [201], failures: [] });
+    vi.mocked(service.loadSnapshot).mockResolvedValue(
+      createActiveWindowsSnapshot({
+        windows: [
+          createManagedWindow({ tabs: [createManagedTab({ id: 102, title: 'Unrelated' })] }),
+        ],
+      }),
+    );
+
+    await user.click(screen.getByRole('button', { name: /^Close Close this tab,/ }));
+
+    expect(await screen.findByRole('heading', { name: 'No duplicate tabs' })).toBeInTheDocument();
+    expect(screen.getByRole('status', { name: 'Duplicate tabs view' })).toHaveTextContent(
+      'Cleanup closes only tabs labeled Close.',
+    );
+    expect(service.closeTabs).toHaveBeenCalledExactlyOnceWith([201]);
+  });
+
+  it('waits for the browser to confirm the close before describing a surviving tab', async () => {
+    const user = userEvent.setup();
+    const service = createDuplicateSelectionService();
+    vi.mocked(service.closeTabs).mockResolvedValue({ closedTabIds: [201], failures: [] });
+    render(<ActiveWindowsPage service={service} />);
+    await user.click(await screen.findByRole('button', { name: 'Show duplicate tabs only' }));
+    const close = screen.getByRole('button', { name: /^Close Close this tab,/ });
+    await user.click(close);
+    await waitFor(() => expect(close).toBeEnabled());
+    expect(service.loadSnapshot).toHaveBeenCalledTimes(2);
+    expect(screen.getByText('Keep this tab')).toBeInTheDocument();
+    expect(screen.getByRole('status', { name: 'Duplicate tabs view' })).not.toHaveTextContent(
+      /still open in Window/,
+    );
   });
 
   it('keeps every pinned duplicate visible and closes only unpinned matches', async () => {
@@ -632,7 +758,7 @@ describe('ActiveWindowsPage', () => {
     expect(screen.getByText('Pinned second copy')).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'No duplicate tabs' })).not.toBeInTheDocument();
     expect(screen.getByRole('status', { name: 'Duplicate tabs view' })).toHaveTextContent(
-      'Every duplicate shown is protected and will stay open. Pinned tabs can be unpinned; agent-associated tabs stay open while activity is ongoing or unclear.',
+      'All duplicates are protected. Unpin tabs to allow cleanup. Tabs an agent may need stay open.',
     );
     const duplicateActions = screen.getByRole('group', { name: 'Duplicate tab actions' });
     expect(
@@ -2952,7 +3078,7 @@ describe('ActiveWindowsPage', () => {
     expect(previewToggle).toHaveAttribute('aria-pressed', 'true');
     expect(previewToggle).not.toHaveAttribute('title');
     expect(screen.getByRole('status', { name: 'Duplicate tabs view' })).toHaveTextContent(
-      'Tabs labeled Keep stay open. Weaver protects pinned tabs and tabs linked to agents with ongoing or unclear activity. Cleanup closes only tabs labeled Close.',
+      'Tabs labeled Keep stay open. Cleanup closes only tabs labeled Close.',
     );
     expect(screen.queryByRole('dialog', { name: 'Duplicate tab preview' })).not.toBeInTheDocument();
     expect(screen.getByText('Keep this tab').closest('li')).toHaveClass(

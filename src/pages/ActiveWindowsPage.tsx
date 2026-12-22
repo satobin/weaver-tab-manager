@@ -352,6 +352,10 @@ export function ActiveWindowsPage({
     ReadonlyMap<number, TabSortOptions>
   >(() => new Map());
   const [duplicatePreviewMode, setDuplicatePreviewMode] = useState(false);
+  const [lastPreviewClose, setLastPreviewClose] = useState<{
+    tabId: number;
+    otherTabId: number;
+  } | null>(null);
   const displayedCollapsedGroupIds =
     query.trim() || duplicatePreviewMode ? filteredCollapsedGroupIds : collapsedGroupIds;
   const [paletteViewRequest, setPaletteViewRequest] = useState<PaletteViewRequest | null>(null);
@@ -611,6 +615,20 @@ export function ActiveWindowsPage({
     () => new Set([...duplicateKeeperTabIds, ...duplicateCloseTabIds]),
     [duplicateCloseTabIds, duplicateKeeperTabIds],
   );
+  const previewCloseMessage = useMemo(() => {
+    if (!duplicatePreviewMode || !lastPreviewClose || errorMessage) {
+      return null;
+    }
+    // Check the full browser snapshot. A pair disappears from the preview after just one close.
+    if (duplicateTabs.some((tab) => tab.id === lastPreviewClose.tabId)) {
+      return null;
+    }
+    const other = duplicateTabs.find((tab) => tab.id === lastPreviewClose.otherTabId);
+    if (other && !duplicatePreviewTabIds.has(other.id)) {
+      return `The other tab is still open in ${other.windowLabel}. This view only shows duplicates.`;
+    }
+    return null;
+  }, [duplicatePreviewMode, duplicatePreviewTabIds, duplicateTabs, errorMessage, lastPreviewClose]);
   const actionSelectedTabIdsInOrder = useMemo(
     () =>
       duplicatePreviewMode
@@ -1188,6 +1206,7 @@ export function ActiveWindowsPage({
       setOperationError(null);
       setOperationNotice(null);
       setDuplicateUndoTabs(null);
+      setLastPreviewClose(null);
     }
     setOperationLabel(label);
     return true;
@@ -1508,6 +1527,7 @@ export function ActiveWindowsPage({
     closeMergeDialog(false);
     clearSelection();
     setQuery('');
+    setLastPreviewClose(null);
     setDuplicatePreviewMode(true);
     setFilteredCollapsedGroupIds(new Set());
   }, [clearSelection, closeMergeDialog]);
@@ -1552,6 +1572,7 @@ export function ActiveWindowsPage({
       clearSelection();
     }
     setQuery(nextQuery);
+    setLastPreviewClose(null);
     setFilteredCollapsedGroupIds(new Set());
   };
 
@@ -1706,6 +1727,19 @@ export function ActiveWindowsPage({
       const result = await service.closeTabs([tabId]);
       setTabsSelected(result.closedTabIds, false);
       setOperationError(summarizeFailures('closed', result.failures));
+      if (duplicatePreviewMode && result.closedTabIds.includes(tabId)) {
+        const group = visibleDuplicateGroups.find(
+          (group) => group.keepTabIds.includes(tabId) || group.duplicateTabIds.includes(tabId),
+        );
+        if (group && group.keepTabIds.length + group.duplicateTabIds.length === 2) {
+          const otherTabId = [...group.keepTabIds, ...group.duplicateTabIds].find(
+            (id) => id !== tabId,
+          );
+          if (otherTabId !== undefined) {
+            setLastPreviewClose({ tabId, otherTabId });
+          }
+        }
+      }
       await refresh();
     } catch {
       setOperationError('The browser could not close that tab.');
@@ -2818,10 +2852,11 @@ export function ActiveWindowsPage({
           <div className="duplicate-preview-banner-copy">
             <strong>Duplicate tabs view</strong>
             <span>
-              {duplicatePlan.duplicateGroups.length > 0 &&
-              duplicatePlan.duplicateTabIds.length === 0
-                ? 'Every duplicate shown is protected and will stay open. Pinned tabs can be unpinned; agent-associated tabs stay open while activity is ongoing or unclear.'
-                : 'Tabs labeled Keep stay open. Weaver protects pinned tabs and tabs linked to agents with ongoing or unclear activity. Cleanup closes only tabs labeled Close.'}
+              {previewCloseMessage ??
+                (duplicatePlan.duplicateGroups.length > 0 &&
+                duplicatePlan.duplicateTabIds.length === 0
+                  ? 'All duplicates are protected. Unpin tabs to allow cleanup. Tabs an agent may need stay open.'
+                  : 'Tabs labeled Keep stay open. Cleanup closes only tabs labeled Close.')}
             </span>
           </div>
           <div className="duplicate-preview-banner-actions">
